@@ -1,0 +1,9 @@
+# Test results. Pester writes these when a run enables them; they contain local paths.
+testResults.xml
+coverage.xml
+
+# Editors and operating system files
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
