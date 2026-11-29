@@ -289,7 +289,10 @@ elevation. PSScriptAnalyzer 1.25.0 with
 [PSScriptAnalyzerSettings.psd1](PSScriptAnalyzerSettings.psd1) reported no finding.
 
 [.github/workflows/tests.yml](.github/workflows/tests.yml) runs the same tests under both
-shells, and PSScriptAnalyzer 1.25.0, on the windows-latest runner of GitHub Actions.
+shells, and PSScriptAnalyzer 1.25.0, on the windows-latest runner of GitHub Actions. That
+runner runs them elevated, so there the checks that a file operation is denied or allowed
+are skipped with a warning; the checks of the ACL entries and of the script output still
+run.
 
 ## Related projects
 

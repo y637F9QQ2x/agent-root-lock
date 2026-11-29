@@ -16,6 +16,18 @@ BeforeAll {
     $tool     = Join-Path $repoRoot 'Set-RootWriteLock.ps1'
     $mySid    = [Security.Principal.WindowsIdentity]::GetCurrent().User
 
+    # The checks that a file operation is denied or allowed need Windows to enforce the deny
+    # entries for the token of the test process. In an elevated session, such as on the
+    # windows-latest runner of GitHub Actions, a write into a subdirectory with an inherited
+    # deny entry was allowed, and README.md lists an elevated session as not tested. There,
+    # Assert-FileOp and Assert-Enforced skip those checks; the checks of the ACL entries and
+    # of the output of the script still run.
+    $isElevated = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isElevated) {
+        Write-Warning 'Elevated session: the checks that a file operation is denied or allowed at run time are skipped (see Limitations in README.md); the checks of the ACL entries still run.'
+    }
+
     function Initialize-TestRoot {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ('root-lock-test-' + [guid]::NewGuid().ToString('N'))
         [void] [IO.Directory]::CreateDirectory((Join-Path $dir 'sub'))
@@ -80,6 +92,21 @@ BeforeAll {
         $p.WaitForExit()
         return $p.ExitCode
     }
+
+    # Checks that Invoke-FileOp returns $Expected ('Allowed' or 'Denied') for the operation.
+    # In an elevated session the operation does not run and nothing is checked.
+    function Assert-FileOp([ValidateSet('Allowed', 'Denied')] [string] $Expected, [scriptblock] $Operation) {
+        if ($isElevated) { return }
+        Invoke-FileOp $Operation | Should -Be $Expected
+    }
+
+    # Runs other checks whose result depends on Windows enforcing the deny entries, such as
+    # the exit code of cmd.exe or whether the file of a denied operation is missing.
+    # In an elevated session nothing runs.
+    function Assert-Enforced([scriptblock] $Check) {
+        if ($isElevated) { return }
+        & $Check
+    }
 }
 
 Describe 'Set-RootWriteLock on a new temporary directory' {
@@ -99,7 +126,7 @@ Describe 'Set-RootWriteLock on a new temporary directory' {
     }
 
     It 'allows creating a file at the root before -Apply' {
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'before.txt'), 'x') } | Should -Be 'Allowed'
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'before.txt'), 'x') }
     }
 
     It 'changes nothing with -Apply -WhatIf' {
@@ -126,37 +153,39 @@ Describe 'Set-RootWriteLock on a new temporary directory' {
 
     It 'denies creating a file at the root' {
         $file = Join-Path $root 'new.txt'
-        Invoke-FileOp { [IO.File]::WriteAllText($file, 'x') } | Should -Be 'Denied'
-        Test-Path -LiteralPath $file | Should -Be $false
+        Assert-FileOp 'Denied' { [IO.File]::WriteAllText($file, 'x') }
+        Assert-Enforced { Test-Path -LiteralPath $file | Should -Be $false }
     }
 
     It 'denies creating a directory at the root' {
         $dir = Join-Path $root 'newdir'
-        Invoke-FileOp { [void] [IO.Directory]::CreateDirectory($dir) } | Should -Be 'Denied'
-        Test-Path -LiteralPath $dir | Should -Be $false
+        Assert-FileOp 'Denied' { [void] [IO.Directory]::CreateDirectory($dir) }
+        Assert-Enforced { Test-Path -LiteralPath $dir | Should -Be $false }
     }
 
     It 'denies creating a file at the root from another program (cmd.exe)' {
         $file = Join-Path $root 'from-cmd.txt'
-        Invoke-CmdCreate $file | Should -Not -Be 0
-        Test-Path -LiteralPath $file | Should -Be $false
+        Assert-Enforced {
+            Invoke-CmdCreate $file | Should -Not -Be 0
+            Test-Path -LiteralPath $file | Should -Be $false
+        }
     }
 
     It 'denies renaming a root file to a new name and moving a file into the root' {
-        Invoke-FileOp { Rename-Item -LiteralPath (Join-Path $root 'existing.txt') -NewName 'renamed.txt' } | Should -Be 'Denied'
+        Assert-FileOp 'Denied' { Rename-Item -LiteralPath (Join-Path $root 'existing.txt') -NewName 'renamed.txt' }
         [IO.File]::WriteAllText((Join-Path $root 'sub\move-me.txt'), 'x')
-        Invoke-FileOp { Move-Item -LiteralPath (Join-Path $root 'sub\move-me.txt') -Destination (Join-Path $root 'moved.txt') } | Should -Be 'Denied'
+        Assert-FileOp 'Denied' { Move-Item -LiteralPath (Join-Path $root 'sub\move-me.txt') -Destination (Join-Path $root 'moved.txt') }
     }
 
     It 'still allows changing an existing root file and deleting one' {
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'existing.txt'), 'v2') } | Should -Be 'Allowed'
-        [IO.File]::ReadAllText((Join-Path $root 'existing.txt')) | Should -Be 'v2'
-        Invoke-FileOp { Remove-Item -LiteralPath (Join-Path $root 'before.txt') } | Should -Be 'Allowed'
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'existing.txt'), 'v2') }
+        Assert-Enforced { [IO.File]::ReadAllText((Join-Path $root 'existing.txt')) | Should -Be 'v2' }
+        Assert-FileOp 'Allowed' { Remove-Item -LiteralPath (Join-Path $root 'before.txt') }
     }
 
     It 'still allows creating files and directories inside a subdirectory' {
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'sub\inner.txt'), 'x') } | Should -Be 'Allowed'
-        Invoke-FileOp { [void] [IO.Directory]::CreateDirectory((Join-Path $root 'sub\deeper')) } | Should -Be 'Allowed'
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'sub\inner.txt'), 'x') }
+        Assert-FileOp 'Allowed' { [void] [IO.Directory]::CreateDirectory((Join-Path $root 'sub\deeper')) }
     }
 
     It 'changes nothing when -Apply runs again' {
@@ -181,10 +210,12 @@ Describe 'Set-RootWriteLock on a new temporary directory' {
     }
 
     It 'allows creating a file and a directory at the root again after -Remove' {
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'after.txt'), 'x') } | Should -Be 'Allowed'
-        Invoke-FileOp { [void] [IO.Directory]::CreateDirectory((Join-Path $root 'afterdir')) } | Should -Be 'Allowed'
-        Invoke-CmdCreate (Join-Path $root 'from-cmd.txt') | Should -Be 0
-        Test-Path -LiteralPath (Join-Path $root 'from-cmd.txt') | Should -Be $true
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'after.txt'), 'x') }
+        Assert-FileOp 'Allowed' { [void] [IO.Directory]::CreateDirectory((Join-Path $root 'afterdir')) }
+        Assert-Enforced {
+            Invoke-CmdCreate (Join-Path $root 'from-cmd.txt') | Should -Be 0
+            Test-Path -LiteralPath (Join-Path $root 'from-cmd.txt') | Should -Be $true
+        }
     }
 
     It 'changes nothing when -Remove runs again' {
@@ -231,18 +262,18 @@ Describe 'Set-RootWriteLock with existing deny entries and other identities' {
 
         $r = & $tool -Path $root -Remove
         $r.State | Should -Be 'NotLocked'
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') } | Should -Be 'Allowed'
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') }
         $left = @(Get-TestDeny $root)
         $left.Count | Should -Be 1
         [string]$left[0].PropagationFlags | Should -Be 'InheritOnly'
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'sub\new.txt'), 'x') } | Should -Be 'Denied'
+        Assert-FileOp 'Denied' { [IO.File]::WriteAllText((Join-Path $root 'sub\new.txt'), 'x') }
     }
 
     It 'accepts a SID string for -Identity' {
         $r = & $tool -Path $root -Identity $mySid.Value -Apply
         $r.Sid   | Should -Be $mySid.Value
         $r.State | Should -Be 'Locked'
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') } | Should -Be 'Denied'
+        Assert-FileOp 'Denied' { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') }
         (& $tool -Path $root -Identity $mySid.Value -Remove).State | Should -Be 'NotLocked'
     }
 
@@ -252,7 +283,7 @@ Describe 'Set-RootWriteLock with existing deny entries and other identities' {
         $r.Sid   | Should -Be $other
         $r.State | Should -Be 'Locked'
         (& $tool -Path $root).State | Should -Be 'NotLocked'
-        Invoke-FileOp { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') } | Should -Be 'Allowed'
+        Assert-FileOp 'Allowed' { [IO.File]::WriteAllText((Join-Path $root 'new.txt'), 'x') }
         (& $tool -Path $root -Identity $other -Remove).State | Should -Be 'NotLocked'
     }
 
