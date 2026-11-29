@@ -295,6 +295,9 @@ shells, and PSScriptAnalyzer 1.25.0, on the windows-latest runner of GitHub Acti
 
 Other repositories by the same author:
 
+- [windows-research-suite](https://github.com/y637F9QQ2x/windows-research-suite): the
+  five tools below in one clone (git submodules), with a guide to which tool fits which
+  task.
 - [win-agent-probes](https://github.com/y637F9QQ2x/win-agent-probes): command-line
   PowerShell probes for Windows security research that print one JSON document each.
 - [binja-agent-mcp](https://github.com/y637F9QQ2x/binja-agent-mcp): an MCP server for
