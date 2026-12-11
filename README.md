@@ -311,6 +311,9 @@ Other repositories by the same author:
   a headless Hyper-V lab.
 - [winremote-session-ext](https://github.com/y637F9QQ2x/winremote-session-ext): an
   extension for winremote-mcp that reports the Windows logon session the server runs in.
+- [ntscope-mcp](https://github.com/y637F9QQ2x/ntscope-mcp): a read-only MCP server that
+  reports the live NT state of a Windows VM (processes, tokens, handles, objects, pipes,
+  ALPC, services, AccessCheck) to LLM agents.
 
 The author's blog: [y637f9qq2x.com](https://y637f9qq2x.com).
 
